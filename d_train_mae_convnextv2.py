@@ -43,10 +43,10 @@ def seed_everything(seed: int = 42) -> None:
 
 def get_device() -> torch.device:
     """Return the best available PyTorch device."""
-    # if torch.cuda.is_available():
-    #     return torch.device("cuda")
-    # if torch.backends.mps.is_available():
-    #     return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
     return torch.device("cpu")
 
 
@@ -57,16 +57,9 @@ class SimMIMMaskGenerator:
     each pass over a fixed loader to get exactly the same masks every time.
     """
 
-    def __init__(
-        self,
-        input_size: int = 512,
-        mask_patch_size: int = 32,
-        mask_ratio: float = 0.6,
-        seed: int | None = None,
-    ) -> None:
-        assert input_size % mask_patch_size == 0, (
-            "input_size must be a multiple of mask_patch_size"
-        )
+    def __init__(self, input_size: int = 512, mask_patch_size: int = 32,
+                  mask_ratio: float = 0.6, seed: int | None = None,) -> None:
+        assert input_size % mask_patch_size == 0, ("input_size must be a multiple of mask_patch_size")
         self.input_size = input_size
         self.mask_patch_size = mask_patch_size
         self.grid_size = input_size // mask_patch_size
@@ -88,9 +81,7 @@ class SimMIMMaskGenerator:
                 self._generator = torch.Generator(device=device).manual_seed(self.seed)
             generator = self._generator
 
-        noise = torch.rand(
-            batch_size, self.num_patches, device=device, generator=generator
-        )
+        noise = torch.rand(batch_size, self.num_patches, device=device, generator=generator)
         ids_shuffle = torch.argsort(noise, dim=1)
 
         mask = torch.zeros(batch_size, self.num_patches, device=device)
@@ -112,18 +103,13 @@ class ConvNeXtV2SimMIM(nn.Module):
        decoder consisting of a 1x1 convolution and PixelShuffle.
     """
 
-    def __init__(
-        self,
-        encoder_name: str = "convnextv2_base.fcmae",
-        pretrained: bool = True,
-        drop_path_rate: float = 0.0,
-        grad_checkpointing: bool = False,
-    ) -> None:
+    def __init__(self, encoder_name: str = "convnextv2_base.fcmae", pretrained: bool = True,
+                 drop_path_rate: float = 0.0, grad_checkpointing: bool = False,) -> None:
         super().__init__()
         self.encoder = timm.create_model(
             encoder_name,
             pretrained=pretrained,
-            num_classes=0, # deletes the final clasification layer
+            num_classes=0,  # deletes the final clasification layer
             in_chans=1,     # adjust the first layer to accept only gray scale images
             drop_path_rate=drop_path_rate, # to avoid overfitting uses turn off neurons
         )
@@ -146,11 +132,7 @@ class ConvNeXtV2SimMIM(nn.Module):
             nn.PixelShuffle(self.encoder_stride),
         )
 
-    def forward(
-        self,
-        x: torch.Tensor,
-        mask: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Reconstruct masked images and return the mask used."""
         # x: (B, 1, H, W), normalized to the [0, 1] range.
         # mask: (B, H, W), where 1.0 indicates a hidden patch.
@@ -162,11 +144,7 @@ class ConvNeXtV2SimMIM(nn.Module):
         return recon, mask
 
 
-def simmim_loss(
-    recon: torch.Tensor,
-    target: torch.Tensor,
-    mask: torch.Tensor,
-) -> torch.Tensor:
+def simmim_loss(recon: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     """Compute L1 loss only over reconstructed pixels in masked regions."""
     # Computing loss over the full image would let the model copy visible pixels.
     mask_c = mask.unsqueeze(1)
@@ -175,15 +153,9 @@ def simmim_loss(
     return loss
 
 
-def build_scheduler(
-    name: str,
-    optimizer: torch.optim.Optimizer,
-    epochs: int,
-    steps_per_epoch: int,
-    warmup_epochs: int = 0,
-) -> tuple[object, str]:
+def build_scheduler(name: str, optimizer: torch.optim.Optimizer, epochs: int, steps_per_epoch: int,
+                    warmup_epochs: int = 0) -> tuple[object, str]:
     """Create an LR scheduler sized for the *actual* number of epochs.
-
     Returns ``(scheduler, step_mode)`` where step_mode is ``"epoch"``,
     ``"batch"`` or ``"plateau"`` (the last one needs the validation loss).
     """
@@ -206,41 +178,23 @@ def build_scheduler(
         return scheduler, "batch"
 
     if name == "plateau":
-        scheduler = sched.ReduceLROnPlateau(
-            optimizer, mode="min", factor=0.5, patience=2, min_lr=1e-7
-        )
+        scheduler = sched.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=2, min_lr=1e-7)
         return scheduler, "plateau"
 
     decay_epochs = max(1, epochs - warmup_epochs)
     if name == "cosine":
         main = sched.CosineAnnealingLR(optimizer, T_max=decay_epochs, eta_min=1e-6)
     else:  # linear
-        main = sched.LinearLR(
-            optimizer, start_factor=1.0, end_factor=0.01, total_iters=decay_epochs
-        )
+        main = sched.LinearLR(optimizer, start_factor=1.0, end_factor=0.01, total_iters=decay_epochs)
 
     if warmup_epochs > 0:
-        warmup = sched.LinearLR(
-            optimizer, start_factor=0.01, end_factor=1.0, total_iters=warmup_epochs
-        )
-        main = sched.SequentialLR(
-            optimizer, schedulers=[warmup, main], milestones=[warmup_epochs]
-        )
+        warmup = sched.LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=warmup_epochs)
+        main = sched.SequentialLR(optimizer, schedulers=[warmup, main], milestones=[warmup_epochs])
     return main, "epoch"
 
 
-def train_one_epoch(
-    model,
-    loader,
-    mask_gen,
-    optimizer,
-    scaler,
-    device,
-    scheduler=None,
-    step_per_batch: bool = False,
-    grad_clip: float = 0.0,
-    show_progress: bool = True,
-) -> float:
+def train_one_epoch(model, loader, mask_gen, optimizer, scaler, device, scheduler=None,
+                    step_per_batch: bool = False, grad_clip: float = 0.0, show_progress: bool = True) -> float:
     """Train the model for one epoch and return the mean loss."""
     model.train()
     amp_enabled = device.type == "cuda"
@@ -291,9 +245,7 @@ def validate(model, loader, mask_gen, device) -> float:
         mask = mask_gen(b, device)
 
         # Keep autocast during validation to avoid running out of memory.
-        with torch.autocast(
-            device_type="cuda" if amp_enabled else "cpu", enabled=amp_enabled
-        ):
+        with torch.autocast(device_type="cuda" if amp_enabled else "cpu", enabled=amp_enabled):
             recon, mask = model(images, mask)
             loss = simmim_loss(recon, images, mask)
 
@@ -302,34 +254,18 @@ def validate(model, loader, mask_gen, device) -> float:
     return running_loss / max(total, 1)
 
 
-def fit(
-    model: ConvNeXtV2SimMIM,
-    train_loader,
-    val_loader,
-    train_mask_gen: SimMIMMaskGenerator,
-    val_mask_gen: SimMIMMaskGenerator,
-    device: torch.device,
-    *,
-    max_epochs: int,
-    lr: float,
-    weight_decay: float = 0.05,
-    scheduler_name: str = "cosine",
-    warmup_epochs: int = 0,
-    grad_clip: float = 0.0,
-    patience: int | None = None,
-    keep_state: bool = True,
-    on_epoch_end: Callable[[int, float], None] | None = None,
-    show_progress: bool = True,
-) -> tuple[float, int, dict | None]:
+def fit(model: ConvNeXtV2SimMIM, train_loader, val_loader, train_mask_gen: SimMIMMaskGenerator,
+        val_mask_gen: SimMIMMaskGenerator, device: torch.device, *, max_epochs: int, lr: float, 
+        weight_decay: float = 0.05, scheduler_name: str = "cosine", warmup_epochs: int = 0, 
+        grad_clip: float = 0.0, patience: int | None = None, keep_state: bool = True,
+        on_epoch_end: Callable[[int, float], None] | None = None, show_progress: bool = True) -> tuple[float, int, dict | None]:
     """Train with the given hyperparameters.
 
     ``on_epoch_end(epoch, val_loss)`` is called after every validation and may
     raise (e.g. ``optuna.TrialPruned``). ``patience=None`` disables early
     stopping. Returns ``(best_val_loss, best_epoch, best_encoder_state)``.
     """
-    optimizer = torch.optim.AdamW(
-        model.parameters(), lr=lr, weight_decay=weight_decay
-    )
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler, step_mode = build_scheduler(
         scheduler_name,
         optimizer,

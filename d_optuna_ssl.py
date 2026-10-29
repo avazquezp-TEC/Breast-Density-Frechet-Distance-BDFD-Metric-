@@ -9,8 +9,8 @@ Otherwise trials with a low training mask ratio would look "better" just
 because their reconstruction task is easier.
 
 Usage:
-    python c_optuna_ssl.py --csv path/to/mammo-bench.csv --n-trials 40
-    python c_train_mae_convnextv2.py --params-json best_params.json --epochs 200
+    python d_optuna_ssl.py --csv path/to/mammo-bench.csv --n-trials 40
+    python d_train_mae_convnextv2.py --params-json best_params.json --epochs 200
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from pathlib import Path
 import optuna
 import torch
 
-from c_dataset_manage import IMAGE_SIZE, MammoDataset
-from c_train_mae_convnextv2 import (
+from d_dataset_manage import IMAGE_SIZE, MammoDataset
+from d_train_mae_convnextv2 import (
     ConvNeXtV2SimMIM,
     SimMIMMaskGenerator,
     fit,
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 
 def suggest_params(trial: optuna.Trial, batch_sizes: list[int]) -> dict:
-    """Search space. Keys match the CLI argument names of c_train_mae_convnextv2."""
+    """Search space. Keys match the CLI argument names of d_train_mae_convnextv2."""
     params = {
         "lr": trial.suggest_float("lr", 2e-5, 5e-4, log=True),
         "weight_decay": trial.suggest_float("weight_decay", 1e-3, 1e-1, log=True),
@@ -190,7 +190,7 @@ def main(args: argparse.Namespace) -> None:
     logger.info(f"Best trial: #{best.number} | val loss {best.value:.5f}")
     logger.info(f"Best params: {best.params}")
 
-    # best_params.json keys are CLI argument names of c_train_mae_convnextv2.py.
+    # best_params.json keys are CLI argument names of d_train_mae_convnextv2.py.
     best_params = dict(best.params)
     best_params.setdefault("warmup_epochs", 0)
     with open(args.best_json, "w") as fh:
